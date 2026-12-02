@@ -46,8 +46,23 @@ h1 {
   padding: 10px 0;
 }
 #signals strong,
-#signals span {
+#signals span,
+#signals q {
   display: block;
+}
+#signals q {
+  margin-top: 6px;
+  border-left: 2px solid #ef8354;
+  padding-left: 8px;
+  color: #d9dce4;
+  font-size: 12px;
+  font-style: italic;
+  quotes: "« " " »";
+}
+.diagnostic {
+  margin: 0;
+  color: #8f95a3;
+  font-size: 11px;
 }
 #signals span,
 .note {
