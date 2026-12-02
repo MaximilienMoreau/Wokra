@@ -24,8 +24,12 @@
       ? date.toISOString() : null;
   }
 
-  function parseDate(text) {
+  function parseDate(text, { relativeOnly = false } = {}) {
     const value = normalize(text);
+    if (relativeOnly) {
+      const relative = value.match(/\bil y a\s+(\d+\s*\+?\s*(?:jours?|semaines?|mois|ans?))\b|\b(\d+\s*\+?\s*(?:days?|weeks?|months?|years?))\s+ago\b/);
+      return relative ? parseDate(relative[1] || relative[2]) : null;
+    }
     if (/\b(aujourd hui|today)\b/.test(value)) return new Date().toISOString();
     if (/\b(hier|yesterday)\b/.test(value)) return new Date(Date.now() - 86400000).toISOString();
     let match = value.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
@@ -52,11 +56,14 @@
 
   // Negation is scoped to the clause containing a signal, never the entire offer.
   function hasAffirmativeMatch(plain, pattern) {
-    return plain.split(/[.!?;\n]+|\b(?:mais|but)\b/).some((clause) => {
-      const match = pattern.exec(clause);
-      if (!match) return false;
-      const before = clause.slice(Math.max(0, match.index - 65), match.index);
-      return !/\b(?:ne|n|pas|aucun|sans|jamais|not|no|never|without|don t|doesn t)\b(?:\s+[a-z]+){0,5}\s*$/.test(before);
+    const occurrences = new RegExp(pattern.source, pattern.flags + "g");
+    const statements = plain.replace(/[^.!?\n]*\?/g, "\n");
+    return statements.split(/[,.!;\n]+|\b(?:mais|but)\b/).some((clause) => {
+      for (const match of clause.matchAll(occurrences)) {
+        const before = clause.slice(Math.max(0, match.index - 65), match.index);
+        if (!/\b(?:ne|n|pas|aucun|sans|jamais|not|no|never|without|don t|doesn t)\b(?:\s+[a-z]+){0,5}\s*$/.test(before)) return true;
+      }
+      return false;
     });
   }
 

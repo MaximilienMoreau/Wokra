@@ -1,6 +1,6 @@
 # Wokra
 
-Wokra est désormais une extension Manifest V3 pour Chrome, Edge et Brave. Elle analyse localement les offres LinkedIn afin d’identifier des indices compatibles avec une ghost job.
+Wokra est une extension Manifest V3 pour Chrome, Edge et Brave. Elle analyse localement les offres individuelles sur LinkedIn uniquement, afin de repérer des indices d’une éventuelle annonce fantôme.
 
 ## Installer l’extension en local
 
@@ -9,9 +9,9 @@ Wokra est désormais une extension Manifest V3 pour Chrome, Edge et Brave. Elle 
 3. Cliquer sur **Charger l’extension non empaquetée**.
 4. Sélectionner le dossier [`extension/`](extension/).
 
-L’extension lit uniquement le descriptif visible d’une offre individuelle, conserve un historique limité dans le stockage local du navigateur et n’envoie pas le contenu à un serveur Wokra. Les résultats indiquent des points à vérifier ; ils ne prouvent jamais qu’une annonce est fausse.
+L’extension lit le titre et le descriptif de l’offre, ainsi que l’entreprise, le lieu et la date de publication lorsqu’ils sont disponibles. Elle conserve localement les métadonnées, les indices et les jours d’observation. Le descriptif est analysé dans le navigateur, sans être stocké ni envoyé à un serveur Wokra. Les résultats indiquent des points à vérifier et ne prouvent pas qu’une annonce est fausse.
 
-Le badge apparaît automatiquement sur les pages `/jobs/view/` une fois le descriptif disponible, y compris après une navigation interne LinkedIn. L’icône de l’extension ouvre le détail et relance l’analyse. Aucun build n’est nécessaire pour l’installation locale.
+Sur les pages `/jobs/view/`, le badge apparaît automatiquement quand Wokra peut lire le descriptif et le rattacher à l’offre ouverte. L’icône de l’extension ouvre le détail et relance l’analyse. Aucun build n’est nécessaire pour l’installation locale.
 
 Voir [extension/README.md](extension/README.md) pour le fonctionnement et les limites.
 

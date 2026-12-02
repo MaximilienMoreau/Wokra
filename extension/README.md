@@ -1,13 +1,13 @@
 # Extension Wokra pour Chrome, Edge et Brave
 
-Cette extension Manifest V3 fonctionne sur les pages individuelles `linkedin.com/jobs/view/*`. Elle lit uniquement le descriptif visible de l’offre, calcule les indices localement et conserve un historique minimal dans `chrome.storage.local`.
+Cette extension Manifest V3 fonctionne uniquement sur les pages d’offres individuelles LinkedIn (`linkedin.com/jobs/view/*`). Elle lit le titre et le descriptif, ainsi que l’entreprise, le lieu et la date de publication lorsqu’ils sont disponibles. Elle calcule les indices dans le navigateur et conserve un historique dans `chrome.storage.local`.
 
 ## Installation locale
 
 1. Ouvrir `chrome://extensions`, `edge://extensions` ou `brave://extensions`.
 2. Activer le mode développeur.
 3. Choisir **Charger l’extension non empaquetée** et sélectionner ce dossier `extension/`.
-4. Ouvrir une offre LinkedIn, attendre son chargement : le badge Wokra apparaît automatiquement. L’icône permet de relancer l’analyse et de lire le détail des indices.
+4. Ouvrir une offre LinkedIn. Le badge Wokra apparaît automatiquement quand l’extension peut lire le descriptif et le rattacher à l’offre ouverte. L’icône permet de relancer l’analyse et de lire le détail des indices.
 
 Le même dossier est compatible avec les trois navigateurs basés sur Chromium. Les icônes sont déjà incluses dans `icons/`. Pour publier l’extension, il faudra fournir une politique de confidentialité, préparer les visuels et suivre les exigences propres à chaque store ; aucun build n’est nécessaire pour l’installation locale.
 
@@ -63,7 +63,7 @@ Le contenu du descriptif n’est pas envoyé à Wokra. La détection reste heuri
 
 L’extension affiche « Données insuffisantes », « Points à vérifier » ou « Plusieurs indices à vérifier ». Elle ne marque jamais une annonce comme fausse : une annonce ancienne, une mention de vivier ou un recrutement conditionnel sont des signaux à vérifier, pas une preuve d’intention.
 
-Les pages LinkedIn peuvent modifier leur HTML, limiter le contenu aux utilisateurs connectés ou afficher des dates relatives. Dans ce cas, l’analyse est partielle. Si le badge n’apparaît pas, recharge l’extension depuis la page des extensions puis recharge l’offre LinkedIn. Les pages de recherche, collections et profils LinkedIn ne sont pas analysées.
+L’analyse dépend des informations disponibles sur la page LinkedIn. Après une navigation interne, elle peut rester en attente si le descriptif est identique à celui de l’offre précédente et que Wokra ne peut pas confirmer qu’il appartient à la nouvelle offre. Si le badge n’apparaît pas, recharger l’extension depuis la page des extensions, puis l’offre LinkedIn. Les pages de recherche, collections et profils LinkedIn sont hors périmètre.
 
 ## Signature et publication
 
@@ -80,6 +80,9 @@ de clé de son canal de distribution. Le ZIP généré ne nécessite aucune clé
 `node scripts/browser-check.cjs` exécute le parcours dans Chromium avec
 un profil temporaire et des pages LinkedIn simulées localement, sans compte
 ni requête vers LinkedIn. Il nécessite Playwright et son navigateur Chromium
-disponibles dans l’environnement de développement. Ce test ne valide pas le
-HTML du site LinkedIn en production. `WOKRA_CHROMIUM_EXECUTABLE` permet de
-choisir un autre exécutable Chromium.
+disponibles dans l’environnement de développement. `WOKRA_CHROMIUM_EXECUTABLE`
+permet de choisir un autre exécutable Chromium.
+
+L’extraction a aussi été vérifiée dans Chromium à partir d’une copie du HTML
+d’une offre publique LinkedIn. Le parcours avec un compte connecté reste à
+vérifier.
