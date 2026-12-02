@@ -1,6 +1,23 @@
 (function () {
   const status = document.getElementById("status");
   const signals = document.getElementById("signals");
+  const diagnosticLine = document.getElementById("diagnostic");
+  function renderDiagnostic(diagnostic) {
+    if (!diagnosticLine) return;
+    diagnosticLine.hidden = !diagnostic;
+    if (!diagnostic) return;
+    const mark = (ok) => (ok ? "✓" : "✗");
+    const parts = [
+      `Titre ${mark(diagnostic.title)}`,
+      `Entreprise ${mark(diagnostic.company)}`,
+      `Descriptif ${mark(diagnostic.description)}`,
+      `Date ${mark(diagnostic.date)}`,
+    ];
+    let note = "";
+    if (diagnostic.mismatch) note = " Le panneau affiché ne correspond pas encore à l’offre sélectionnée.";
+    else if (diagnostic.stale) note = " Le descriptif affiché est encore celui de l’offre précédente.";
+    diagnosticLine.textContent = `Lu sur la page : ${parts.join(" · ")}.${note}`;
+  }
   function render(job) {
     if (!job) {
       status.textContent = "Ouvrez une offre LinkedIn pour lancer l’analyse.";
@@ -16,12 +33,18 @@
         title.textContent = signal.title;
         detail.textContent = signal.detail;
         li.append(title, detail);
+        if (signal.excerpt) {
+          const quote = document.createElement("q");
+          quote.textContent = signal.excerpt;
+          li.append(quote);
+        }
         return li;
       }),
     );
   }
   async function run() {
     signals.replaceChildren();
+    renderDiagnostic(null);
     status.textContent = "Analyse en cours…";
     delete status.dataset.level;
     try {
@@ -38,6 +61,7 @@
         return;
       }
       const result = await chrome.tabs.sendMessage(tab.id, { type: "WOKRA_ANALYZE" });
+      renderDiagnostic(result?.diagnostic);
       if (result?.error) {
         status.textContent = result.error;
         signals.replaceChildren();

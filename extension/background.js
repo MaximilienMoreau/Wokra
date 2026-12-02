@@ -13,6 +13,16 @@ function observationDays(record) {
   // Older versions kept only the endpoints: do not invent intermediate visits.
   return history?.days || [history?.firstSeenAt?.slice(0, 10), history?.lastSeenAt?.slice(0, 10)];
 }
+// Other ids already seen for the same title, company and city.
+function findDuplicates(records, raw) {
+  const key = WokraDetector.offerKey(raw);
+  if (!key) return null;
+  const days = [];
+  for (const [url, record] of records) {
+    if (url !== raw.url && WokraDetector.offerKey(record.job) === key) days.push(record.history.days[0]);
+  }
+  return days.length ? { count: days.length, firstSeenAt: `${days.sort()[0]}T00:00:00.000Z` } : null;
+}
 async function updateHistory(raw) {
   const all = await chrome.storage.local.get(null);
   const merged = new Map();
@@ -38,8 +48,9 @@ async function updateHistory(raw) {
     const now = new Date().toISOString();
     const days = [...new Set([...(merged.get(raw.url)?.history.days || []), now.slice(0, 10)])].sort();
     const history = { lastSeenAt: now, days, firstSeenAt: `${days[0]}T00:00:00.000Z`, observations: days.length };
-    job = WokraDetector.analyzeJob({ ...raw, history });
-    merged.set(raw.url, { job, history });
+    job = WokraDetector.analyzeJob({ ...raw, history, duplicates: findDuplicates(merged, raw) });
+    // Excerpts quote the description: they are shown to the user but never stored.
+    merged.set(raw.url, { job: { ...job, signals: job.signals.map(({ title, detail }) => ({ title, detail })) }, history });
   }
   const records = [...merged.entries()].sort((a, b) => Date.parse(b[1].history.lastSeenAt) - Date.parse(a[1].history.lastSeenAt)).slice(0, 500);
   const retained = new Set();

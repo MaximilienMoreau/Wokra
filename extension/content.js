@@ -27,8 +27,21 @@
     const id = panel?.getAttribute("data-job-id") || panel?.getAttribute("data-entity-urn")?.split(":").pop();
     return { panel, id };
   }
+  // Fallback when LinkedIn renames its classes: the block under the "About the job" heading.
+  function descriptionByHeading() {
+    for (const heading of document.querySelectorAll?.("h2, h3") || []) {
+      const label = heading.textContent?.trim() || "";
+      if (!/^(?:a propos de l offre d emploi|a propos du poste|about the job)$/.test(detector.normalize(label))) continue;
+      const element = heading.parentElement;
+      const value = element?.textContent?.replace(label, "").trim();
+      if (value) return { element, value };
+    }
+    return { value: "" };
+  }
   function readDescription() {
-    const { element, value } = field(".jobs-description__content, .jobs-box__html-content, .jobs-description-content__text, .show-more-less-html__markup, .jobs-description");
+    let found = field(".jobs-description__content, .jobs-box__html-content, .jobs-description-content__text, .show-more-less-html__markup, .jobs-description");
+    if (!found.value) found = descriptionByHeading();
+    const { element, value } = found;
     return { element, ...identity(element), value: value.slice(0, 30000) };
   }
   function extract() {
@@ -48,26 +61,43 @@
         break;
       }
     }
+    if (!title.value) {
+      // Fallback: the offer title links to its own /jobs/view/<id> page.
+      const id = currentUrl.split("/").pop();
+      title = field(`a[href*="/jobs/view/"][href*="${id}"]`);
+    }
     const date = text(".jobs-unified-top-card__posted-date, .posted-time-ago, .posted-time-ago__text", scope);
-    const dateText = date || text(".job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__subtitle", scope);
+    const subtitle = text(".job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__subtitle", scope);
+    const dateText = date || subtitle;
     return {
       description,
       dateText,
       job: {
         title: title.value,
         company: text(".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, .topcard__org-name-link", scope),
-        location: text(".job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__bullet, .topcard__flavor--bullet", scope),
+        location: text(".job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__bullet, .topcard__flavor--bullet", scope).split("·")[0].trim(),
         description: description.value,
         publishedAt: detector.parseDate(dateText, { relativeOnly: !date }),
+        reposted: /\b(?:republie|reposted)\b/.test(detector.normalize(`${date} ${subtitle}`)),
         url: currentUrl,
       },
     };
   }
-  function stampFor({ description, dateText, job }) {
-    if (!job.title || !job.description) return "";
-    if (description.id && !currentUrl.endsWith(`/${description.id}`)) return "";
-    if (currentUrl !== previousDescription?.url && description.value === previousDescription?.value &&
-        (!description.id || description.element === previousDescription.element)) return "";
+  // What could be read on the page, shown in the popup to explain a failed or partial analysis.
+  function diagnose({ description, job }) {
+    return {
+      title: Boolean(job.title),
+      company: Boolean(job.company),
+      description: Boolean(job.description),
+      date: Boolean(job.publishedAt),
+      mismatch: Boolean(description.id && !currentUrl.endsWith(`/${description.id}`)),
+      stale: currentUrl !== previousDescription?.url && description.value === previousDescription?.value &&
+        (!description.id || description.element === previousDescription.element),
+    };
+  }
+  function stampFor(offer, diagnostic = diagnose(offer)) {
+    const { description, dateText, job } = offer;
+    if (!diagnostic.title || !diagnostic.description || diagnostic.mismatch || diagnostic.stale) return "";
     return JSON.stringify([description.id, job.title, job.company, job.location, dateText, job.description]);
   }
   function syncUrl() {
@@ -109,10 +139,11 @@
     syncUrl();
     if (!currentUrl) return null;
     const offer = extract();
-    const stamp = stampFor(offer);
+    const diagnostic = diagnose(offer);
+    const stamp = stampFor(offer, diagnostic);
     if (!stamp) {
       removeBadge();
-      return { error: "Descriptif indisponible ou en cours de chargement. Affichez l’offre complète puis réessayez." };
+      return { error: "Descriptif indisponible ou en cours de chargement. Affichez l’offre complète puis réessayez.", diagnostic };
     }
     observedDescription = offer.description;
     if (!force && stamp === lastSignature) return null;
@@ -126,7 +157,7 @@
       if (!job || job.error) throw new Error(job?.error || "Analyse indisponible");
       lastSignature = stamp;
       show(job);
-      return job;
+      return { ...job, diagnostic };
     })();
     pending = { stamp, generation: version, promise };
     try { return await promise; } finally { if (pending?.promise === promise) pending = null; }
