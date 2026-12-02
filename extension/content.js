@@ -6,35 +6,82 @@
   let currentUrl = detector.canonicalUrl(location.href);
   let generation = 0;
   let lastSignature = "";
-  let blockedSignature = "";
+  let previousDescription;
+  let observedDescription;
   let pending;
   let timer;
   let dismissed = false;
   const removeBadge = () => document.getElementById("wokra-ghost-job-badge")?.remove();
-  function text(selectors) {
+  function field(selectors, scope = document) {
     for (const selector of selectors.split(",")) {
-      const value = document.querySelector(selector.trim())?.textContent?.trim();
-      if (value) return value;
+      const element = scope.querySelector(selector.trim());
+      const value = element?.textContent?.trim();
+      if (value) return { element, value };
     }
-    return "";
+    return { value: "" };
+  }
+  const text = (selectors, scope) => field(selectors, scope).value;
+  const titleSelectors = ".job-details-jobs-unified-top-card__job-title, .jobs-unified-top-card__job-title, .topcard__title";
+  function identity(element) {
+    const panel = element?.closest("[data-job-id], [data-entity-urn^='urn:li:jobPosting:'], [data-entity-urn^='urn:li:fsd_jobPosting:']");
+    const id = panel?.getAttribute("data-job-id") || panel?.getAttribute("data-entity-urn")?.split(":").pop();
+    return { panel, id };
+  }
+  function readDescription() {
+    const { element, value } = field(".jobs-description__content, .jobs-box__html-content, .jobs-description-content__text, .show-more-less-html__markup, .jobs-description");
+    return { element, ...identity(element), value: value.slice(0, 30000) };
   }
   function extract() {
+    const description = readDescription();
+    let scope = description.panel || document;
+    let title = field(`${titleSelectors}, h1`, scope);
+    if (description.panel && !title.value) {
+      // Some layouts put the job title and the identified description in sibling blocks.
+      for (let parent = scope.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+        const candidate = field(titleSelectors, parent);
+        if (!candidate.value) continue;
+        const { id } = identity(candidate.element);
+        if (!id || id === description.id) {
+          title = candidate;
+          scope = parent;
+        }
+        break;
+      }
+    }
+    const date = text(".jobs-unified-top-card__posted-date, .posted-time-ago, .posted-time-ago__text", scope);
+    const dateText = date || text(".job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__subtitle", scope);
     return {
-      title: text(".job-details-jobs-unified-top-card__job-title, .jobs-unified-top-card__job-title, .topcard__title, h1"),
-      company: text(".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, .topcard__org-name-link"),
-      location: text(".job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__bullet, .topcard__flavor--bullet"),
-      description: text(".jobs-description__content, .jobs-box__html-content, .jobs-description-content__text, .show-more-less-html__markup, .jobs-description").slice(0, 30000),
-      publishedAt: detector.parseDate(text(".job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__posted-date, .posted-time-ago, .jobs-unified-top-card__subtitle")),
-      url: currentUrl,
+      description,
+      dateText,
+      job: {
+        title: title.value,
+        company: text(".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, .topcard__org-name-link", scope),
+        location: text(".job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__bullet, .topcard__flavor--bullet", scope),
+        description: description.value,
+        publishedAt: detector.parseDate(dateText, { relativeOnly: !date }),
+        url: currentUrl,
+      },
     };
   }
-  const signature = (raw) => JSON.stringify([raw.title, raw.company, raw.description]);
+  function stampFor({ description, dateText, job }) {
+    if (!job.title || !job.description) return "";
+    if (description.id && !currentUrl.endsWith(`/${description.id}`)) return "";
+    if (currentUrl !== previousDescription?.url && description.value === previousDescription?.value &&
+        (!description.id || description.element === previousDescription.element)) return "";
+    return JSON.stringify([description.id, job.title, job.company, job.location, dateText, job.description]);
+  }
   function syncUrl() {
     const next = detector.canonicalUrl(location.href);
     if (next === currentUrl) return;
     // LinkedIn changes the URL before replacing the previous offer's DOM.
-    blockedSignature = lastSignature || signature(extract());
+    if (currentUrl) {
+      const description = observedDescription || readDescription();
+      if (description.value && (!description.id || currentUrl.endsWith(`/${description.id}`))) {
+        previousDescription = { ...description, url: currentUrl };
+      }
+    }
     currentUrl = next;
+    observedDescription = null;
     lastSignature = "";
     generation++;
     dismissed = false;
@@ -61,20 +108,21 @@
   async function analyze(force = false) {
     syncUrl();
     if (!currentUrl) return null;
-    const raw = extract();
-    const stamp = signature(raw);
-    if (!raw.title || !raw.description || stamp === blockedSignature) {
+    const offer = extract();
+    const stamp = stampFor(offer);
+    if (!stamp) {
       removeBadge();
       return { error: "Descriptif indisponible ou en cours de chargement. Affichez l’offre complète puis réessayez." };
     }
+    observedDescription = offer.description;
     if (!force && stamp === lastSignature) return null;
     if (pending?.stamp === stamp && pending.generation === generation) return pending.promise;
     const version = generation;
     const url = currentUrl;
     const promise = (async () => {
-      const job = await chrome.runtime.sendMessage({ type: "WOKRA_RECORD", job: raw });
+      const job = await chrome.runtime.sendMessage({ type: "WOKRA_RECORD", job: offer.job });
       syncUrl();
-      if (version !== generation || url !== currentUrl || stamp !== signature(extract())) return { error: "L’offre a changé pendant l’analyse. Réessayez." };
+      if (version !== generation || url !== currentUrl || stamp !== stampFor(extract())) return { error: "L’offre a changé pendant l’analyse. Réessayez." };
       if (!job || job.error) throw new Error(job?.error || "Analyse indisponible");
       lastSignature = stamp;
       show(job);
@@ -98,8 +146,9 @@
   new MutationObserver((mutations) => {
     if (mutations.some((mutation) => !mutation.target.closest?.("#wokra-ghost-job-badge") &&
       [...mutation.addedNodes, ...mutation.removedNodes].some((node) => node.id !== "wokra-ghost-job-badge"))) schedule();
-    else if (mutations.some((mutation) => mutation.type === "characterData" && !mutation.target.parentElement?.closest("#wokra-ghost-job-badge"))) schedule();
-  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    else if (mutations.some((mutation) => mutation.type === "attributes" ||
+      (mutation.type === "characterData" && !mutation.target.parentElement?.closest("#wokra-ghost-job-badge")))) schedule();
+  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributeFilter: ["data-job-id", "data-entity-urn"] });
   setInterval(() => { const previous = generation; syncUrl(); if (previous !== generation) schedule(); }, 500);
   schedule();
 })();

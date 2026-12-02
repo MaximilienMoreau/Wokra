@@ -36,14 +36,28 @@ test('dates validate the calendar and support French, English and ISO formats', 
   assert.equal(detector.parseDate('29/02/2024'), '2024-02-29T00:00:00.000Z');
   assert.ok(Math.abs(Date.now() - Date.parse(detector.parseDate('3 months ago')) - 90 * 86400000) < 1000);
   assert.equal(detector.parseDate('unavailable'), null);
+  assert.equal(detector.parseDate('Paris · 2 jours par semaine sur site', { relativeOnly: true }), null);
+  for (const input of ['Paris · il y a 3 mois', 'Paris · 3 months ago']) {
+    assert.ok(Math.abs(Date.now() - Date.parse(detector.parseDate(input, { relativeOnly: true })) - 90 * 86400000) < 1000, input);
+  }
 });
 
 test('signals cover both languages and ignore unrelated negations', () => {
   for (const input of ['Constituer notre vivier de candidats. Aucun diplôme requis.', 'Join our talent pool.', 'Poste sous réserve de financement.', 'Poste sous réserve de l’obtention d’un financement.', 'Position subject to funding.']) assert.equal(detector.assessText(input, null, null).level, 'review', input);
   for (const input of ['Ne pas constituer notre vivier.', 'Do not join our talent pool.', 'This position is not subject to funding.', 'Le poste est confirmé.']) assert.equal(detector.assessText(input, null, null).signals.length, 0, input);
+  for (const input of [
+    'Nous ne cherchons pas à constituer un vivier, notre filiale souhaite constituer un vivier.',
+    'This role is not subject to funding and another role in the department is subject to funding.',
+  ]) assert.equal(detector.assessText(input, null, null).level, 'review', input);
   const history = { firstSeenAt: '2020-01-01', lastSeenAt: '2020-06-01', observations: 2 };
   assert.equal(detector.assessText('', '2020-01-01', history).level, 'review');
   assert.equal(detector.assessText('Join our talent pool.', '2020-01-01', history).level, 'multiple');
+});
+
+test('questions do not count as affirmative claims', () => {
+  const question = 'Le poste est sous réserve de financement ? Non, le budget est déjà approuvé.';
+  assert.equal(detector.assessText(question).signals.length, 0);
+  assert.equal(detector.assessText('Is this role subject to funding? Join our talent pool.').signals[0].title, 'Mention d’un vivier de candidats');
 });
 
 function backgroundContext(initial = {}) {
@@ -128,16 +142,44 @@ test('history is capped at 500 offers after recording a new one', async () => {
   assert.ok(bg.records[key('https://www.linkedin.com/jobs/view/999')]);
 });
 
+test('recording an offer writes only its changed entry and cleanup skips unchanged records', async () => {
+  const bg = backgroundContext();
+  await bg.request({ type: 'WOKRA_RECORD', job: raw() });
+  const writes = [];
+  let reads = 0;
+  const { get, set } = bg.local;
+  bg.local.get = async (...args) => { reads++; return get(...args); };
+  bg.local.set = async (records) => { writes.push(Object.keys(records)); return set(records); };
+  const other = 'https://www.linkedin.com/jobs/view/456';
+  await bg.request({ type: 'WOKRA_RECORD', job: raw(other) });
+  assert.equal(reads, 1);
+  assert.deepEqual(writes, [[key(other)]]);
+  const before = structuredClone(bg.records);
+  await bg.installed();
+  assert.deepEqual(bg.records, before);
+  assert.deepEqual(writes, [[key(other)]]);
+  assert.equal(Object.keys(bg.records).length, 2);
+});
+
 function contentContext(start = 'https://www.linkedin.com/jobs/view/123') {
   let listener, interval, observer;
-  let title = '', description = '', badge;
+  let title = '', description = '', badge, date = '', metadata = '';
+  let descriptionElement, jobId;
+  function querySelector(selector) {
+    if (/job-title|topcard__title|^h1$/.test(selector)) return { textContent: title };
+    if (/posted-date/.test(selector)) return { textContent: date };
+    if (/primary-description-container/.test(selector)) return { textContent: metadata };
+    if (/description__content/.test(selector)) return descriptionElement;
+    return null;
+  }
+  const panel = { querySelector, getAttribute: (name) => name === 'data-job-id' ? jobId : null };
   const timers = new Map();
   let timerId = 0;
   const calls = [];
   let response = async () => ({ level: 'review', label: 'Points à vérifier', signals: [{ title: 'test' }] });
   const context = vm.createContext({ URL, location: { href: start },
     document: {
-      querySelector(selector) { return { textContent: /job-title|topcard__title|^h1$/.test(selector) ? title : /description__content/.test(selector) ? description : '' }; },
+      querySelector,
       getElementById: () => badge,
       createElement: () => ({ setAttribute() {}, append() {}, remove() { badge = null; } }),
       documentElement: { appendChild(node) { badge = node; } },
@@ -152,7 +194,16 @@ function contentContext(start = 'https://www.linkedin.com/jobs/view/123') {
   return {
     calls, badge: () => badge,
     setResponse(fn) { response = fn; },
-    dom(t, d) { title = t; description = d; observer([{ target: {}, addedNodes: [{}], removedNodes: [] }]); },
+    dom(t, d, { id, replace = false, postedDate = '', subtitle = '' } = {}) {
+      title = t;
+      description = d;
+      jobId = id;
+      date = postedDate;
+      metadata = subtitle;
+      if (replace || !descriptionElement) descriptionElement = { closest: () => jobId ? panel : null };
+      descriptionElement.textContent = description;
+      observer([{ target: {}, addedNodes: [{}], removedNodes: [] }]);
+    },
     navigate(url) { context.location.href = url; interval(); },
     async flush() { const callbacks = [...timers.values()]; timers.clear(); for (const fn of callbacks) await fn(); },
     request: () => new Promise((resolve) => listener({ type: 'WOKRA_ANALYZE' }, {}, resolve)),
@@ -184,12 +235,42 @@ test('SPA navigation from a non-offer page starts analysis and rejects the previ
   await ctx.flush();
   assert.equal(ctx.calls.length, 1);
   assert.equal(ctx.badge(), null);
+  ctx.dom('Second', 'First description');
+  await ctx.flush();
+  assert.equal(ctx.calls.length, 1);
   ctx.dom('Second', 'Second description');
   await ctx.flush();
   assert.equal(ctx.calls.length, 2);
   assert.equal(ctx.calls[1].job.url, 'https://www.linkedin.com/jobs/view/456');
   ctx.navigate('https://www.linkedin.com/feed/');
   assert.equal(ctx.badge(), null);
+});
+
+test('a different identified offer can reuse the same title and description', async () => {
+  const ctx = contentContext();
+  ctx.dom('Developer', 'Same description', { id: '123' });
+  await ctx.flush();
+  ctx.navigate('https://www.linkedin.com/jobs/view/456');
+  ctx.dom('Developer', 'Same description', { id: '456' });
+  await ctx.flush();
+  assert.equal(ctx.calls.length, 1);
+  ctx.dom('Developer', 'Same description', { id: '123', replace: true });
+  await ctx.flush();
+  assert.equal(ctx.calls.length, 1);
+  ctx.dom('Developer', 'Same description', { id: '456', replace: true });
+  await ctx.flush();
+  assert.equal(ctx.calls.length, 2);
+  assert.match(ctx.calls[1].job.url, /456$/);
+});
+
+test('publication date comes from its own field or an explicit relative date', async () => {
+  const ctx = contentContext();
+  ctx.dom('Developer', 'Description', { subtitle: 'Paris · 2 jours par semaine sur site' });
+  await ctx.flush();
+  assert.equal(ctx.calls[0].job.publishedAt, null);
+  ctx.dom('Developer', 'Description', { postedDate: '2025-01-01', subtitle: 'Paris · il y a 2 jours' });
+  await ctx.flush();
+  assert.equal(ctx.calls[1].job.publishedAt, '2025-01-01T00:00:00.000Z');
 });
 
 test('late responses cannot display an old offer and identical concurrent requests share one analysis', async () => {

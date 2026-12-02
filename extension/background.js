@@ -4,7 +4,7 @@ const prefix = "wokra:job:";
 const retention = 180 * 86400000;
 let queue = Promise.resolve();
 function serial(task) {
-  const result = queue.then(task);
+  const result = queue.then(() => task());
   queue = result.catch(() => {});
   return result;
 }
@@ -13,7 +13,7 @@ function observationDays(record) {
   // Older versions kept only the endpoints: do not invent intermediate visits.
   return history?.days || [history?.firstSeenAt?.slice(0, 10), history?.lastSeenAt?.slice(0, 10)];
 }
-async function clean() {
+async function updateHistory(raw) {
   const all = await chrome.storage.local.get(null);
   const merged = new Map();
   const obsolete = [];
@@ -33,31 +33,34 @@ async function clean() {
       history: { lastSeenAt: latest.history.lastSeenAt, days: [...new Set([...(existing?.history.days || []), ...days])].sort() },
     });
   }
+  let job;
+  if (raw) {
+    const now = new Date().toISOString();
+    const days = [...new Set([...(merged.get(raw.url)?.history.days || []), now.slice(0, 10)])].sort();
+    const history = { lastSeenAt: now, days, firstSeenAt: `${days[0]}T00:00:00.000Z`, observations: days.length };
+    job = WokraDetector.analyzeJob({ ...raw, history });
+    merged.set(raw.url, { job, history });
+  }
   const records = [...merged.entries()].sort((a, b) => Date.parse(b[1].history.lastSeenAt) - Date.parse(a[1].history.lastSeenAt)).slice(0, 500);
+  const retained = new Set();
   const updates = {};
   for (const [url, record] of records) {
     const days = record.history.days;
     Object.assign(record.history, { firstSeenAt: `${days[0]}T00:00:00.000Z`, observations: days.length });
-    updates[prefix + encodeURIComponent(url)] = record;
+    const key = prefix + encodeURIComponent(url);
+    retained.add(key);
+    if (JSON.stringify(all[key]) !== JSON.stringify(record)) updates[key] = record;
   }
   // Write canonical records before removing aliases, so a worker shutdown cannot lose migrated history.
-  if (records.length) await chrome.storage.local.set(updates);
-  const removals = obsolete.filter((key) => !(key in updates));
+  if (Object.keys(updates).length) await chrome.storage.local.set(updates);
+  const removals = obsolete.filter((key) => !retained.has(key));
   if (removals.length) await chrome.storage.local.remove(removals);
-  return updates;
+  return job;
 }
 async function recordJob(raw) {
   const url = WokraDetector.canonicalUrl(raw?.url);
   if (!url || !raw?.title?.trim() || !raw?.description?.trim()) throw new Error("Incomplete offer");
-  const all = await clean();
-  const key = prefix + encodeURIComponent(url);
-  const now = new Date().toISOString();
-  const days = [...new Set([...(all[key]?.history.days || []), now.slice(0, 10)])].sort();
-  const history = { days, firstSeenAt: `${days[0]}T00:00:00.000Z`, lastSeenAt: now, observations: days.length };
-  const job = WokraDetector.analyzeJob({ ...raw, url, history });
-  await chrome.storage.local.set({ [key]: { history, job } });
-  await clean();
-  return job;
+  return updateHistory({ ...raw, url });
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return false;
@@ -80,10 +83,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 });
 function scheduleCleanup() {
   chrome.alarms.create("wokra-cleanup", { periodInMinutes: 60 });
-  return serial(clean).catch(() => {});
+  return serial(updateHistory).catch(() => {});
 }
 chrome.runtime.onInstalled.addListener(scheduleCleanup);
 chrome.runtime.onStartup.addListener(scheduleCleanup);
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "wokra-cleanup") serial(clean).catch(() => {});
+  if (alarm.name === "wokra-cleanup") serial(updateHistory).catch(() => {});
 });
