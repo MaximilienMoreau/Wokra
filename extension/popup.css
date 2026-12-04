@@ -31,6 +31,9 @@ h1 {
   padding: 12px;
   font-weight: 700;
 }
+#status[data-level="none"] {
+  color: #9be3b0;
+}
 #status[data-level="review"] {
   color: #ffd38b;
 }

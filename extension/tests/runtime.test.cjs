@@ -40,6 +40,8 @@ test('dates validate the calendar and support French, English and ISO formats', 
   assert.ok(Math.abs(Date.now() - Date.parse(detector.parseDate('3 months ago')) - 90 * 86400000) < 1000);
   assert.equal(detector.parseDate('unavailable'), null);
   assert.equal(detector.parseDate('Paris · 2 jours par semaine sur site', { relativeOnly: true }), null);
+  // LinkedIn glues a screen-reader copy to the visible text.
+  assert.ok(Math.abs(Date.now() - Date.parse(detector.parseDate('Posted 2 weeks ago2 weeks ago', { relativeOnly: true })) - 14 * 86400000) < 1000);
   for (const input of ['Paris · il y a 3 mois', 'Paris · 3 months ago']) {
     assert.ok(Math.abs(Date.now() - Date.parse(detector.parseDate(input, { relativeOnly: true })) - 90 * 86400000) < 1000, input);
   }
@@ -98,6 +100,15 @@ test('offer keys match the same title, company and city across ids', () => {
   assert.notEqual(key, detector.offerKey({ title: 'Développeur Full-Stack', company: 'Acme', location: 'Lyon' }));
   assert.equal(detector.offerKey({ title: 'Dev', company: '' }), null);
   assert.equal(detector.offerKey({ title: 'Dev', company: 'Entreprise non précisée' }), null);
+});
+
+test('no signal reads as "none" only when the offer was fully read', () => {
+  const recent = new Date().toISOString();
+  assert.equal(detector.assessText('Le poste est confirmé.', recent).level, 'none');
+  assert.equal(detector.assessText('Le poste est confirmé.', recent).label, 'Aucun indice détecté');
+  assert.equal(detector.assessText('Le poste est confirmé.', null).level, 'unknown');
+  assert.equal(detector.assessText('', recent).level, 'unknown');
+  assert.equal(detector.assessText('Join our talent pool.', recent).level, 'review');
 });
 
 test('questions do not count as affirmative claims', () => {

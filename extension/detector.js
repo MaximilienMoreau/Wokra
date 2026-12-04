@@ -30,7 +30,8 @@
   function parseDate(text, { relativeOnly = false } = {}) {
     const value = normalize(text);
     if (relativeOnly) {
-      const relative = value.match(/\bil y a\s+(\d+\s*\+?\s*(?:jours?|semaines?|mois|ans?))\b|\b(\d+\s*\+?\s*(?:days?|weeks?|months?|years?))\s+ago\b/);
+      // Lookarounds instead of \b: LinkedIn may glue texts together ("ago2 weeks ago").
+      const relative = value.match(/\bil y a\s+(\d+\s*\+?\s*(?:jours?|semaines?|mois|ans?))(?![a-z])|(?<!\d)(\d+\s*\+?\s*(?:days?|weeks?|months?|years?))\s+ago(?![a-z])/);
       return relative ? parseDate(relative[1] || relative[2]) : null;
     }
     if (/\b(aujourd hui|today)\b/.test(value)) return new Date().toISOString();
@@ -190,10 +191,14 @@
       add(rule.family, rule.title, rule.detail);
     }
     const families = new Set(found.map((signal) => signal.family)).size;
-    const level = families >= 2 ? "multiple" : found.length ? "review" : "unknown";
+    // Without signals, "none" only when the offer was fully read (text and publication date):
+    // otherwise an old offer whose date could not be read would look clean.
+    const complete = Boolean(mapped.plain.trim() && publishedAt);
+    const level = families >= 2 ? "multiple" : found.length ? "review" : complete ? "none" : "unknown";
     return {
       level,
       label: {
+        none: "Aucun indice détecté",
         unknown: "Données insuffisantes",
         review: "Points à vérifier",
         multiple: "Plusieurs indices à vérifier",
