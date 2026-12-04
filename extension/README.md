@@ -63,7 +63,7 @@ Le contenu du descriptif n’est pas envoyé à Wokra. La détection reste heuri
 
 ## Interprétation
 
-L’extension affiche « Données insuffisantes », « Points à vérifier » ou « Plusieurs indices à vérifier ». Elle ne marque jamais une annonce comme fausse : une annonce ancienne, une mention de vivier ou un recrutement conditionnel sont des signaux à vérifier, pas une preuve d’intention.
+L’extension affiche « Aucun indice détecté » (offre lue en entier, date comprise, sans indice), « Données insuffisantes » (aucun indice, mais la date de publication n’a pas pu être lue : une offre ancienne ne peut alors pas être repérée), « Points à vérifier » ou « Plusieurs indices à vérifier ». Elle ne marque jamais une annonce comme fausse : une annonce ancienne, une mention de vivier ou un recrutement conditionnel sont des signaux à vérifier, pas une preuve d’intention.
 
 Indices recherchés, regroupés par famille :
 
@@ -74,7 +74,7 @@ Indices recherchés, regroupés par famille :
 
 « Plusieurs indices à vérifier » demande des indices d’au moins deux familles différentes : deux formulations de la même idée ne s’additionnent pas. Les mentions niées (« nous ne recrutons pas en permanence ») et les questions sont ignorées.
 
-Le popup cite, sous chaque indice textuel, la phrase de l’offre qui l’a déclenché, pour juger soi-même d’un éventuel faux positif. Il affiche aussi ce que Wokra a pu lire sur la page (titre, entreprise, descriptif, date) : si l’analyse échoue, cette ligne indique l’élément manquant. Lorsque LinkedIn renomme ses classes, Wokra cherche le descriptif sous le titre « À propos de l’offre d’emploi » / « About the job » et le titre dans le lien vers l’offre.
+Le popup cite, sous chaque indice textuel, la phrase de l’offre qui l’a déclenché, pour juger soi-même d’un éventuel faux positif. Il affiche aussi ce que Wokra a pu lire sur la page (titre, entreprise, descriptif, date) : si l’analyse échoue, cette ligne indique l’élément manquant. Lorsque LinkedIn renomme ses classes (c’est le cas de la nouvelle recherche `/jobs/search-results/`), Wokra cherche le descriptif sous le texte « À propos de l’offre d’emploi » / « About the job », quelle que soit la balise, le titre dans le lien vers l’offre (ou le titre de l’onglet sur `/jobs/view/`), puis l’entreprise, le lieu et la date dans le bloc qui contient à la fois ce titre et ce descriptif.
 
 L’analyse dépend des informations disponibles sur la page LinkedIn. Après une navigation interne, elle peut rester en attente si le descriptif est identique à celui de l’offre précédente et que Wokra ne peut pas confirmer qu’il appartient à la nouvelle offre. Si le badge n’apparaît pas, recharger l’extension depuis la page des extensions, puis l’offre LinkedIn. Les pages de recherche, collections et profils LinkedIn sont hors périmètre.
 

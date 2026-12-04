@@ -27,22 +27,92 @@
     const id = panel?.getAttribute("data-job-id") || panel?.getAttribute("data-entity-urn")?.split(":").pop();
     return { panel, id };
   }
-  // Fallback when LinkedIn renames its classes: the block under the "About the job" heading.
+  // Visible text keeps line breaks between list items and paragraphs; textContent glues them together.
+  const visibleText = (element) => (element?.innerText || element?.textContent || "").trim();
+  // Text nodes under `root` (outside `exclude`) whose normalized text passes `test`, as their parent elements.
+  function* textElements(root, test, exclude) {
+    if (!root || !document.createTreeWalker) return;
+    const walker = document.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const value = node.nodeValue.trim();
+      if (!value || contains(exclude, node)) continue;
+      if (test(detector.normalize(value), value)) yield node.parentElement;
+    }
+  }
+  const aboutJob = /^(?:a propos de (?:l offre(?: d emploi)?|cette offre(?: d emploi)?|l emploi|ce poste)|a propos du poste|description (?:du poste|de l offre|de l emploi)|about (?:the|this) (?:job|role|position)|job description)\s*:?$/;
+  // Fallback when LinkedIn renames its classes (new /jobs/search-results/ layout): the block under
+  // the "About the job" heading, whatever tag carries it.
   function descriptionByHeading() {
-    for (const heading of document.querySelectorAll?.("h2, h3") || []) {
-      const label = heading.textContent?.trim() || "";
-      if (!/^(?:a propos de l offre d emploi|a propos du poste|about the job)$/.test(detector.normalize(label))) continue;
-      const element = heading.parentElement;
-      const value = element?.textContent?.replace(label, "").trim();
+    const labels = [...(document.querySelectorAll?.("h2, h3") || [])].filter((heading) => aboutJob.test(detector.normalize(heading.textContent?.trim())));
+    if (!labels.length) labels.push(...textElements(document.body, (value, raw) => raw.length < 60 && aboutJob.test(value)));
+    for (const label of labels) {
+      const heading = label.textContent?.trim() || "";
+      // Climb until the block holds more than the heading itself.
+      let element = label;
+      for (let depth = 0; element && element !== document.body && depth < 8; depth++) {
+        if ((element.textContent || "").trim().length > heading.length + 15) break;
+        element = element.parentElement;
+      }
+      if (!element || element === document.body) continue;
+      const value = visibleText(element).replace(heading, "").trim();
       if (value) return { element, value };
     }
     return { value: "" };
   }
   function readDescription() {
     let found = field(".jobs-description__content, .jobs-box__html-content, .jobs-description-content__text, .show-more-less-html__markup, .jobs-description");
-    if (!found.value) found = descriptionByHeading();
+    if (found.value) found.value = visibleText(found.element) || found.value;
+    else found = descriptionByHeading();
     const { element, value } = found;
     return { element, ...identity(element), value: value.slice(0, 30000) };
+  }
+  const contains = (outer, inner) => typeof outer?.contains === "function" && outer.contains(inner);
+  const metaLine = (value) => /\b(?:il y a|ago|republie|reposted)\b/.test(value);
+  // Among `candidates`, the one sharing the deepest ancestor with `reference`, i.e. the closest in
+  // the page structure, however deep LinkedIn nests it.
+  function closestTo(reference, candidates) {
+    const distance = new Map();
+    let level = 0;
+    for (let node = reference; node; node = node.parentElement) distance.set(node, level++);
+    let best = null;
+    let bestDistance = Infinity;
+    for (const candidate of candidates) {
+      let node = candidate;
+      while (node && !distance.has(node)) node = node.parentElement;
+      const value = node ? distance.get(node) : Infinity;
+      if (value < bestDistance) { best = candidate; bestDistance = value; }
+    }
+    return best;
+  }
+  // Text nodes joined with spaces: LinkedIn glues a screen-reader copy to the visible text
+  // ("Posted 2 weeks ago" + "2 weeks ago" reads "ago2 weeks" with textContent).
+  function spacedText(element) {
+    if (!element || !document.createTreeWalker) return element?.textContent?.trim() || "";
+    const parts = [];
+    const walker = document.createTreeWalker(element, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) parts.push(node.nodeValue);
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  }
+  // The offer's title as displayed next to its company and date (the top card). Company and date
+  // are searched around it, not around the description: other cards near the description (similar
+  // offers, "About the company") carry their own company links and dates. When several elements
+  // show the title (results list and detail panel), the one closest to the description wins.
+  function titleAnchor(title, description) {
+    const wanted = detector.normalize(title.value).replace(/\s+/g, " ").trim();
+    const candidates = wanted ? [...textElements(document.body, (value) => value.replace(/\s+/g, " ") === wanted, description)] : [];
+    if (title.element && !contains(description, title.element)) candidates.push(title.element);
+    return closestTo(description, candidates) || description;
+  }
+  function companyNear(anchor, description) {
+    const links = [...(document.querySelectorAll?.('a[href*="/company/"]') || [])]
+      .filter((link) => link.textContent?.trim() && !contains(description, link));
+    return closestTo(anchor, links)?.textContent.trim() || "";
+  }
+  // The "Paris · il y a 2 semaines · 80 candidats" line, outside the description itself.
+  function metadataNear(anchor, description) {
+    const element = closestTo(anchor, [...textElements(document.body, metaLine, description)]);
+    const line = spacedText(element?.parentElement);
+    return line.length < 300 ? line : spacedText(element);
   }
   function extract() {
     const description = readDescription();
@@ -66,16 +136,27 @@
       const id = currentUrl.split("/").pop();
       title = field(`a[href*="/jobs/view/"][href*="${id}"]`);
     }
+    if (!title.value && /^\/jobs\/view\//.test(location.pathname || "")) {
+      // Last resort on a single offer page: "(2) Title | Company | LinkedIn".
+      const value = String(document.title || "").replace(/^\(\d+\+?\)\s*/, "").split(" | ")[0].trim();
+      if (value && !/^linkedin$/i.test(value)) title = { value };
+    }
+    let company = text(".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, .topcard__org-name-link", scope);
     const date = text(".jobs-unified-top-card__posted-date, .posted-time-ago, .posted-time-ago__text", scope);
-    const subtitle = text(".job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__subtitle", scope);
+    let subtitle = text(".job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__subtitle", scope);
+    const anchor = description.element && (!company || (!date && !subtitle)) ? titleAnchor(title, description.element) : null;
+    if (!company && anchor) company = companyNear(anchor, description.element);
+    if (!date && !subtitle && anchor) subtitle = metadataNear(anchor, description.element);
     const dateText = date || subtitle;
+    const place = text(".job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__bullet, .topcard__flavor--bullet", scope) ||
+      (subtitle.includes("·") ? subtitle : "");
     return {
       description,
       dateText,
       job: {
         title: title.value,
-        company: text(".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, .topcard__org-name-link", scope),
-        location: text(".job-details-jobs-unified-top-card__primary-description-container, .jobs-unified-top-card__bullet, .topcard__flavor--bullet", scope).split("·")[0].trim(),
+        company,
+        location: place.split("·")[0].trim(),
         description: description.value,
         publishedAt: detector.parseDate(dateText, { relativeOnly: !date }),
         reposted: /\b(?:republie|reposted)\b/.test(detector.normalize(`${date} ${subtitle}`)),
@@ -84,8 +165,9 @@
     };
   }
   // What could be read on the page, shown in the popup to explain a failed or partial analysis.
-  function diagnose({ description, job }) {
+  function diagnose({ description, dateText, job }) {
     return {
+      dateText: job.publishedAt ? "" : String(dateText || "").slice(0, 120),
       title: Boolean(job.title),
       company: Boolean(job.company),
       description: Boolean(job.description),
@@ -126,7 +208,9 @@
     const title = document.createElement("strong");
     title.textContent = `Wokra · ${job.label}`;
     const detail = document.createElement("span");
-    detail.textContent = job.signals.length ? `${job.signals.length} indice(s) à vérifier` : "Aucun indice identifié dans le texte disponible";
+    detail.textContent = job.signals.length ? `${job.signals.length} indice(s) à vérifier`
+      : job.level === "none" ? "Offre lue en entier, rien de suspect repéré"
+      : "Analyse partielle : la date de publication n’a pas pu être lue";
     const close = document.createElement("button");
     close.type = "button";
     close.textContent = "×";

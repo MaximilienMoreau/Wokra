@@ -14,8 +14,9 @@
       `Date ${mark(diagnostic.date)}`,
     ];
     let note = "";
-    if (diagnostic.mismatch) note = " Le panneau affiché ne correspond pas encore à l’offre sélectionnée.";
-    else if (diagnostic.stale) note = " Le descriptif affiché est encore celui de l’offre précédente.";
+    if (!diagnostic.date) note += diagnostic.dateText ? ` Date lue mais non comprise : « ${diagnostic.dateText} ».` : " Aucune date trouvée près du descriptif.";
+    if (diagnostic.mismatch) note += " Le panneau affiché ne correspond pas encore à l’offre sélectionnée.";
+    else if (diagnostic.stale) note += " Le descriptif affiché est encore celui de l’offre précédente.";
     diagnosticLine.textContent = `Lu sur la page : ${parts.join(" · ")}.${note}`;
   }
   function render(job) {
